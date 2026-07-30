@@ -1,0 +1,21 @@
+/* Estilos globales mínimos. El sistema de diseño real se define después;
+   la prioridad del MVP es el flujo, no la estética. */
+:root {
+  --color-primario: #1a5d3a;
+  --color-fondo: #f6f7f6;
+  --color-texto: #1c1c1c;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  background: var(--color-fondo);
+  color: var(--color-texto);
+}
+
+button {
+  cursor: pointer;
+  font: inherit;
+}

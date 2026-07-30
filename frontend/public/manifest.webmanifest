@@ -1,0 +1,10 @@
+{
+  "name": "POS SHAMA",
+  "short_name": "SHAMA",
+  "description": "Punto de venta offline-first para pymes",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1a5d3a",
+  "icons": []
+}

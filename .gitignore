@@ -1,0 +1,38 @@
+# Secrets / entorno — nunca comitear un .env real, solo .env.example
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+
+# Go
+backend/bin/
+backend/tmp/
+*.test
+*.out
+coverage.out
+
+# Node / Angular
+node_modules/
+frontend/dist/
+frontend/.angular/
+frontend/coverage/
+npm-debug.log*
+
+# SQLite local (datos de desarrollo — PowerSync/offline, ADR-0003)
+*.db
+*.sqlite
+*.sqlite3
+
+# Editor / SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~

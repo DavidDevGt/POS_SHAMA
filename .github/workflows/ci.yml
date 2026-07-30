@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend-unit:
+    name: Backend — unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+      - run: go build ./...
+      - run: go vet ./...
+      - name: gofmt (sin diferencias pendientes)
+        run: test -z "$(gofmt -l .)"
+      - run: go test ./... -count=1
+
+  backend-integration:
+    name: Backend — tests de integración (Postgres real)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: shama
+          POSTGRES_PASSWORD: shama_dev
+          POSTGRES_DB: pos_shama_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U shama -d pos_shama_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+      - name: Instalar cliente psql
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Aplicar migraciones
+        run: |
+          for f in backend/migrations/*.up.sql; do
+            echo "Aplicando $f"
+            PGPASSWORD=shama_dev psql -h localhost -U shama -d pos_shama_test -v ON_ERROR_STOP=1 -f "$f"
+          done
+      - name: Tests de integración
+        env:
+          TEST_DATABASE_URL: postgres://shama:shama_dev@localhost:5432/pos_shama_test?sslmode=disable
+        run: go test -tags=integration ./internal/storage/postgres/... -count=1 -v
+
+  frontend:
+    name: Frontend — build + tests (vitest/jsdom)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npx ng test --no-watch
+      - run: npx ng build

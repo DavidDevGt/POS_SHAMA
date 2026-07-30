@@ -1,0 +1,24 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pos_shama_postgres
+    environment:
+      POSTGRES_USER: shama
+      POSTGRES_PASSWORD: shama_dev
+      POSTGRES_DB: pos_shama
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shama -d pos_shama"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # TODO(sync): agregar el servicio PowerSync cuando se haga la PoC
+  # de sincronización (riesgo #2 del documento maestro). Requiere
+  # configurar logical replication en Postgres (wal_level=logical).
+
+volumes:
+  pgdata:
