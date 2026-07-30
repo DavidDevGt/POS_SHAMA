@@ -126,6 +126,17 @@ func (r *ClienteRepo) Crear(_ context.Context, c *domain.Cliente) error {
 	return nil
 }
 
+func (r *ClienteRepo) PorID(_ context.Context, negocioID, id uuid.UUID) (*domain.Cliente, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.m[id]
+	if !ok || c.NegocioID != negocioID {
+		return nil, domain.ErrNoEncontrado
+	}
+	cp := c
+	return &cp, nil
+}
+
 func (r *ClienteRepo) Listar(_ context.Context, negocioID uuid.UUID) ([]domain.Cliente, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

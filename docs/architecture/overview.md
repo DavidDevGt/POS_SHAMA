@@ -194,6 +194,12 @@ Ninguna decisión del sistema es gratis. Los costos aceptados conscientemente, c
 3. Prueba de concepto PowerSync vs ElectricSQL con conflicto real (dos dispositivos, mismo producto, offline) — valida el riesgo #2.
 4. Estructura de proyecto (backend Go + frontend Angular) y prototipo del flujo cotización → venta → WhatsApp.
 
+**Orden de trabajo pendiente:** Auth real, sync offline (PowerSync) y el deep-link de WhatsApp en la UI se implementan *después* de cerrar por completo el modelo de dominio y las reglas de negocio — no en paralelo, para no construir sobre un dominio que todavía puede cambiar de forma.
+
+- **WhatsApp (deep-link `wa.me`):** pendiente conectar en las páginas de cotizaciones/ventas del frontend. Número de negocio de prueba: `42173658`.
+- **Auth real:** reemplazar `authStub()` ([middleware.go](../../backend/internal/httpapi/middleware.go)) por JWT; hoy los headers `X-Negocio-ID`/`X-Usuario-ID` son fijos.
+- **PowerSync:** no iniciado — el frontend habla HTTP directo al backend, sin SQLite local ni sync.
+
 **Evolución prevista (el diseño debe permitirla, no implementarla):**
 
 - **Multi-sucursal:** el modelo Negocio-como-tenant y el sync multi-dispositivo ya lo contemplan; faltaría inventario por ubicación.

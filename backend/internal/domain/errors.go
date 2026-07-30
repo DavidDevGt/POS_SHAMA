@@ -22,4 +22,11 @@ var (
 	// ErrItemNoPendiente: se intentó "entregar" un ítem que ya fue entregado
 	// o que nunca quedó pendiente — no hay nada que completar.
 	ErrItemNoPendiente = errors.New("el ítem no está pendiente de entrega")
+
+	// Validaciones de Producto/Cliente (defensa en profundidad: reflejan los
+	// mismos CHECK que ya existen en la base, para que ningún llamador que no
+	// pase por HTTP —importación por lote, otra API futura— pueda saltárselos).
+	ErrNombreRequerido = errors.New("el nombre es obligatorio")
+	ErrMontoNegativo   = errors.New("el monto no puede ser negativo")
+	ErrStockNegativo   = errors.New("el stock no puede ser negativo")
 )

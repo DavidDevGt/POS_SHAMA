@@ -12,6 +12,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -433,5 +435,59 @@ func TestIntegration_CotizacionRepo_CrearPorIDGuardar(t *testing.T) {
 	}
 	if len(got.Items) != 1 || got.Items[0].Cantidad != 2 {
 		t.Errorf("items = %+v", got.Items)
+	}
+}
+
+// TestIntegration_VentaRepo_Crear_NoSobreventaBajoConcurrencia ejercita el
+// CHECK (stock >= 0) de la tabla producto bajo transacciones concurrentes
+// reales (no fakes): dispara N ventas de 1 unidad contra un producto con
+// stock limitado y comprueba que exactamente `stock` tienen éxito. Las que
+// fallan lo hacen con el error crudo de Postgres por violar el CHECK —no
+// domain.ErrStockInsuficiente— porque VentaRepo.Crear deliberadamente no
+// pre-valida stock (ver comentario en venta_repo.go): solo se verifica que
+// fallen, no con qué error puntual.
+func TestIntegration_VentaRepo_Crear_NoSobreventaBajoConcurrencia(t *testing.T) {
+	p := testPool(t)
+	negocioID, usuarioID, _ := seedNegocio(t, p, domain.RegimenGeneral)
+	productos := postgres.NewProductoRepo(p)
+	ventas := postgres.NewVentaRepo(p)
+
+	const stockInicial = 10
+	prod := seedProducto(t, productos, negocioID, "Clavo", 1500, stockInicial)
+
+	const intentos = 30
+	var exitos int64
+	var wg sync.WaitGroup
+	wg.Add(intentos)
+	for i := 0; i < intentos; i++ {
+		go func() {
+			defer wg.Done()
+			v := &domain.Venta{
+				ID: uuid.New(), NegocioID: negocioID,
+				Items: []domain.VentaItem{
+					{ID: uuid.New(), ProductoID: prod.ID, Cantidad: 1, PrecioUnitario: 1500, EstadoEntrega: domain.EntregaInmediata},
+				},
+				EstadoCertificacion: domain.CertificacionPendiente,
+				RegimenAlVender:     domain.RegimenGeneral,
+				CreadaPor:           usuarioID,
+				CreadaEn:            time.Now().UTC(),
+			}
+			if err := ventas.Crear(context.Background(), v); err == nil {
+				atomic.AddInt64(&exitos, 1)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if exitos != stockInicial {
+		t.Errorf("ventas exitosas = %d, esperaba exactamente %d (stock inicial)", exitos, stockInicial)
+	}
+
+	final, err := productos.PorID(context.Background(), negocioID, prod.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if final.Stock != 0 {
+		t.Errorf("stock final = %d, esperaba 0", final.Stock)
 	}
 }

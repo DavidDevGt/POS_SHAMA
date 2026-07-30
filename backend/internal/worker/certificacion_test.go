@@ -39,7 +39,7 @@ func TestProcesarLote_CertificaVentaPendiente(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	w := NewCertificacion(ventas, negocios, felmock.New(), time.Hour, discardLogger())
+	w := NewCertificacion(ventas, storagetest.NewClienteRepo(), negocios, felmock.New(), time.Hour, discardLogger())
 	w.procesarLote(context.Background())
 
 	got, err := ventas.PorID(context.Background(), negocioID, v.ID)
@@ -68,7 +68,7 @@ func TestProcesarLote_FiadoEmiteFCAM(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	w := NewCertificacion(ventas, negocios, felmock.New(), time.Hour, discardLogger())
+	w := NewCertificacion(ventas, storagetest.NewClienteRepo(), negocios, felmock.New(), time.Hour, discardLogger())
 	w.procesarLote(context.Background())
 
 	dte, ok := ventas.DTE(v.ID)
@@ -97,7 +97,7 @@ func TestProcesarLote_CertificaConItemsPendientes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	w := NewCertificacion(ventas, negocios, felmock.New(), time.Hour, discardLogger())
+	w := NewCertificacion(ventas, storagetest.NewClienteRepo(), negocios, felmock.New(), time.Hour, discardLogger())
 	w.procesarLote(context.Background())
 
 	got, _ := ventas.PorID(context.Background(), negocioID, v.ID)
@@ -122,7 +122,7 @@ func TestProcesarLote_RegimenCongeladoAlVender(t *testing.T) {
 	}
 	negocios.Set(domain.ConfiguracionFiscal{NegocioID: negocioID, NIT: "123", Regimen: domain.RegimenPequenoContribuyente})
 
-	w := NewCertificacion(ventas, negocios, felmock.New(), time.Hour, discardLogger())
+	w := NewCertificacion(ventas, storagetest.NewClienteRepo(), negocios, felmock.New(), time.Hour, discardLogger())
 	w.procesarLote(context.Background())
 
 	dte, ok := ventas.DTE(v.ID)
@@ -147,13 +147,85 @@ func TestProcesarLote_CertificadorNoDisponibleDejaVentaPendiente(t *testing.T) {
 
 	cert := felmock.New()
 	cert.FallarSiguiente = true // simula caída transitoria del certificador
-	w := NewCertificacion(ventas, negocios, cert, time.Hour, discardLogger())
+	w := NewCertificacion(ventas, storagetest.NewClienteRepo(), negocios, cert, time.Hour, discardLogger())
 	w.procesarLote(context.Background())
 
 	got, _ := ventas.PorID(context.Background(), negocioID, v.ID)
 	if got.EstadoCertificacion != domain.CertificacionPendiente {
 		t.Errorf("estado = %s, esperaba que siguiera %s para reintentar en el próximo ciclo",
 			got.EstadoCertificacion, domain.CertificacionPendiente)
+	}
+}
+
+func TestProcesarLote_UsaNITDelClienteRegistrado(t *testing.T) {
+	negocioID := uuid.New()
+	ventas := storagetest.NewVentaRepo()
+	clientes := storagetest.NewClienteRepo()
+	negocios := storagetest.NewNegocioRepo(domain.ConfiguracionFiscal{NegocioID: negocioID, NIT: "123", Regimen: domain.RegimenGeneral})
+
+	cli := domain.Cliente{ID: uuid.New(), NegocioID: negocioID, Nombre: "Abarrotería El Sol", NIT: "1234567-8"}
+	if err := clientes.Crear(context.Background(), &cli); err != nil {
+		t.Fatal(err)
+	}
+
+	v := ventaPendiente(negocioID, domain.RegimenGeneral, false)
+	v.ClienteID = &cli.ID
+	if err := ventas.Crear(context.Background(), v); err != nil {
+		t.Fatal(err)
+	}
+
+	cert := felmock.New()
+	w := NewCertificacion(ventas, clientes, negocios, cert, time.Hour, discardLogger())
+	w.procesarLote(context.Background())
+
+	if cert.UltimaSolicitud.NITReceptor != "1234567-8" {
+		t.Errorf("NITReceptor = %q, esperaba el NIT real del cliente", cert.UltimaSolicitud.NITReceptor)
+	}
+}
+
+func TestProcesarLote_ConsumidorFinalUsaCF(t *testing.T) {
+	negocioID := uuid.New()
+	ventas := storagetest.NewVentaRepo()
+	negocios := storagetest.NewNegocioRepo(domain.ConfiguracionFiscal{NegocioID: negocioID, NIT: "123", Regimen: domain.RegimenGeneral})
+
+	v := ventaPendiente(negocioID, domain.RegimenGeneral, false) // ClienteID queda nil: consumidor final
+	if err := ventas.Crear(context.Background(), v); err != nil {
+		t.Fatal(err)
+	}
+
+	cert := felmock.New()
+	w := NewCertificacion(ventas, storagetest.NewClienteRepo(), negocios, cert, time.Hour, discardLogger())
+	w.procesarLote(context.Background())
+
+	if cert.UltimaSolicitud.NITReceptor != "CF" {
+		t.Errorf("NITReceptor = %q, esperaba \"CF\" para consumidor final", cert.UltimaSolicitud.NITReceptor)
+	}
+}
+
+func TestProcesarLote_ClienteRegistradoSinNITExplicitoUsaCF(t *testing.T) {
+	negocioID := uuid.New()
+	ventas := storagetest.NewVentaRepo()
+	clientes := storagetest.NewClienteRepo()
+	negocios := storagetest.NewNegocioRepo(domain.ConfiguracionFiscal{NegocioID: negocioID, NIT: "123", Regimen: domain.RegimenGeneral})
+
+	// Cliente creado sin NIT: ClienteRepo.Crear lo normaliza a "CF".
+	cli := domain.Cliente{ID: uuid.New(), NegocioID: negocioID, Nombre: "Zulema Pérez"}
+	if err := clientes.Crear(context.Background(), &cli); err != nil {
+		t.Fatal(err)
+	}
+
+	v := ventaPendiente(negocioID, domain.RegimenGeneral, false)
+	v.ClienteID = &cli.ID
+	if err := ventas.Crear(context.Background(), v); err != nil {
+		t.Fatal(err)
+	}
+
+	cert := felmock.New()
+	w := NewCertificacion(ventas, clientes, negocios, cert, time.Hour, discardLogger())
+	w.procesarLote(context.Background())
+
+	if cert.UltimaSolicitud.NITReceptor != "CF" {
+		t.Errorf("NITReceptor = %q, esperaba \"CF\" (cliente registrado sin NIT explícito)", cert.UltimaSolicitud.NITReceptor)
 	}
 }
 
@@ -167,7 +239,7 @@ func TestProcesarLote_RegimenDesconocidoMarcaError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	w := NewCertificacion(ventas, negocios, felmock.New(), time.Hour, discardLogger())
+	w := NewCertificacion(ventas, storagetest.NewClienteRepo(), negocios, felmock.New(), time.Hour, discardLogger())
 	w.procesarLote(context.Background())
 
 	got, _ := ventas.PorID(context.Background(), negocioID, v.ID)

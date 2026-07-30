@@ -2,8 +2,10 @@ package postgres
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"pos-shama/internal/domain"
 )
@@ -28,6 +30,24 @@ func (r *ClienteRepo) Crear(ctx context.Context, c *domain.Cliente) error {
 		VALUES ($1,$2,$3,$4,$5,$6)`,
 		c.ID, c.NegocioID, c.Nombre, c.Telefono, c.NIT, c.CreadoEn)
 	return err
+}
+
+// PorID alimenta al worker de certificación (ADR-0011): el NIT real del
+// cliente, cuando la venta lo tiene asociado, en vez de "CF" siempre.
+func (r *ClienteRepo) PorID(ctx context.Context, negocioID, id uuid.UUID) (*domain.Cliente, error) {
+	row := r.pool.QueryRow(ctx, `
+		SELECT id, negocio_id, nombre, telefono, nit, creado_en
+		FROM cliente WHERE negocio_id = $1 AND id = $2`, negocioID, id)
+
+	var c domain.Cliente
+	err := row.Scan(&c.ID, &c.NegocioID, &c.Nombre, &c.Telefono, &c.NIT, &c.CreadoEn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrNoEncontrado
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
 }
 
 func (r *ClienteRepo) Listar(ctx context.Context, negocioID uuid.UUID) ([]domain.Cliente, error) {

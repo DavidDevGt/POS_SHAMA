@@ -19,6 +19,10 @@ type Certificador struct {
 
 	// FallarSiguiente permite simular indisponibilidad en tests del worker.
 	FallarSiguiente bool
+
+	// UltimaSolicitud guarda la última solicitud recibida — permite a los
+	// tests del worker verificar qué datos armó el llamador (ej. NITReceptor).
+	UltimaSolicitud fel.SolicitudCertificacion
 }
 
 var _ fel.Certificador = (*Certificador)(nil)
@@ -30,6 +34,8 @@ func New() *Certificador {
 func (m *Certificador) Certificar(_ context.Context, s fel.SolicitudCertificacion) (*fel.ResultadoCertificacion, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
+	m.UltimaSolicitud = s
 
 	if m.FallarSiguiente {
 		m.FallarSiguiente = false

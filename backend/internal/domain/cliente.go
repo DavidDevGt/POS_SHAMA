@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,4 +16,15 @@ type Cliente struct {
 	// NIT del cliente para facturación; "CF" (consumidor final) si no da NIT.
 	NIT      string
 	CreadoEn time.Time
+}
+
+// Validar exige solo lo que ningún ADR deja abierto a interpretación: el
+// nombre. Deliberadamente no valida formato de Telefono ni de NIT — ningún
+// ADR especifica esas reglas, e inventarlas sería una decisión de negocio
+// que no corresponde tomar aquí.
+func (c Cliente) Validar() error {
+	if strings.TrimSpace(c.Nombre) == "" {
+		return ErrNombreRequerido
+	}
+	return nil
 }

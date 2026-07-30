@@ -45,7 +45,7 @@ func nuevoEntorno(regimen domain.RegimenFiscal) *entorno {
 	negocios := storagetest.NewNegocioRepo(domain.ConfiguracionFiscal{
 		NegocioID: negocioIDTest, NIT: "1234567-8", Regimen: regimen,
 	})
-	svc := app.NewService(productos, cotizaciones, ventas, negocios)
+	svc := app.NewService(productos, clientes, cotizaciones, ventas, negocios)
 
 	router := NewRouter(Deps{
 		Service:      svc,
@@ -158,6 +158,31 @@ func TestCrearProducto_ValidacionRechazaPrecioCero(t *testing.T) {
 	})
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("status = %d, esperaba 400 por precio_venta_cent inválido", w.Code)
+	}
+}
+
+// TestCrearProducto_NombreSoloEspaciosRechazado prueba específicamente el
+// gap que los tags de Gin no cubren: "required" acepta cualquier string no
+// vacío, incluyendo uno de solo espacios. Solo Producto.Validar() (llamado
+// vía app.Service.CrearProducto) lo rechaza — este test demuestra que el
+// cableado httpapi→app→domain realmente cierra ese hueco.
+func TestCrearProducto_NombreSoloEspaciosRechazado(t *testing.T) {
+	e := nuevoEntorno(domain.RegimenGeneral)
+	w := e.do(t, http.MethodPost, "/api/v1/productos", map[string]any{
+		"nombre": "   ", "precio_venta_cent": 100,
+	})
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("status = %d, esperaba 422 por nombre solo espacios, body = %s", w.Code, w.Body.String())
+	}
+}
+
+func TestCrearCliente_NombreSoloEspaciosRechazado(t *testing.T) {
+	e := nuevoEntorno(domain.RegimenGeneral)
+	w := e.do(t, http.MethodPost, "/api/v1/clientes", map[string]any{
+		"nombre": "   ",
+	})
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("status = %d, esperaba 422 por nombre solo espacios, body = %s", w.Code, w.Body.String())
 	}
 }
 

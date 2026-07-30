@@ -15,6 +15,7 @@ import (
 type entorno struct {
 	svc       *Service
 	productos *storagetest.ProductoRepo
+	clientes  *storagetest.ClienteRepo
 	ventas    *storagetest.VentaRepo
 	negocioID uuid.UUID
 	clienteID uuid.UUID
@@ -25,6 +26,7 @@ func nuevoEntorno(regimen domain.RegimenFiscal, productosIniciales ...domain.Pro
 	negocioID := uuid.New()
 	e := &entorno{
 		productos: storagetest.NewProductoRepo(productosIniciales...),
+		clientes:  storagetest.NewClienteRepo(),
 		ventas:    storagetest.NewVentaRepo(),
 		negocioID: negocioID,
 		clienteID: uuid.New(),
@@ -34,7 +36,7 @@ func nuevoEntorno(regimen domain.RegimenFiscal, productosIniciales ...domain.Pro
 	negocios := storagetest.NewNegocioRepo(domain.ConfiguracionFiscal{
 		NegocioID: negocioID, NIT: "1234567-8", Regimen: regimen,
 	})
-	e.svc = NewService(e.productos, storagetest.NewCotizacionRepo(), e.ventas, negocios)
+	e.svc = NewService(e.productos, e.clientes, storagetest.NewCotizacionRepo(), e.ventas, negocios)
 	return e
 }
 
@@ -233,6 +235,129 @@ func TestRegistrarAbono(t *testing.T) {
 		if !errors.Is(err, domain.ErrNoEncontrado) {
 			t.Errorf("esperaba ErrNoEncontrado, obtuve %v", err)
 		}
+	})
+}
+
+// TestCrearProducto_ValidaAntesDePersistir prueba la red de seguridad del
+// dominio llamando al Service directamente, sin pasar por HTTP/Gin — así
+// se comprueba que la validación protege a cualquier llamador, no solo al
+// que pasa por los tags de binding de httpapi.
+func TestCrearProducto_ValidaAntesDePersistir(t *testing.T) {
+	e := nuevoEntorno(domain.RegimenGeneral)
+
+	t.Run("stock negativo se rechaza", func(t *testing.T) {
+		_, err := e.svc.CrearProducto(context.Background(), ProductoNuevo{
+			NegocioID: e.negocioID, Nombre: "Clavo", PrecioVenta: 100, Stock: -1,
+		})
+		if !errors.Is(err, domain.ErrStockNegativo) {
+			t.Errorf("esperaba ErrStockNegativo, obtuve %v", err)
+		}
+	})
+
+	t.Run("nombre vacío se rechaza", func(t *testing.T) {
+		_, err := e.svc.CrearProducto(context.Background(), ProductoNuevo{
+			NegocioID: e.negocioID, Nombre: "   ", PrecioVenta: 100,
+		})
+		if !errors.Is(err, domain.ErrNombreRequerido) {
+			t.Errorf("esperaba ErrNombreRequerido, obtuve %v", err)
+		}
+	})
+
+	t.Run("válido se persiste", func(t *testing.T) {
+		p, err := e.svc.CrearProducto(context.Background(), ProductoNuevo{
+			NegocioID: e.negocioID, Nombre: "Clavo", PrecioVenta: 100, Stock: 5,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := e.productos.PorID(context.Background(), e.negocioID, p.ID); err != nil || got.Stock != 5 {
+			t.Errorf("producto no persistido correctamente: %+v, err=%v", got, err)
+		}
+	})
+}
+
+func TestActualizarProducto_RechazaValoresNegativos(t *testing.T) {
+	e := nuevoEntorno(domain.RegimenGeneral)
+	p := producto(e.negocioID, "Cemento", 8500, 10)
+	e.productos.Crear(context.Background(), &p)
+
+	_, err := e.svc.ActualizarProducto(context.Background(), e.negocioID, p.ID, ProductoActualizacion{
+		Nombre: "Cemento", PrecioVenta: 8500, Stock: -5,
+	})
+	if !errors.Is(err, domain.ErrStockNegativo) {
+		t.Errorf("esperaba ErrStockNegativo, obtuve %v", err)
+	}
+	// La actualización rechazada no debe haber tocado el stock persistido.
+	if got, _ := e.productos.PorID(context.Background(), e.negocioID, p.ID); got.Stock != 10 {
+		t.Errorf("stock persistido = %d, esperaba que quedara intacto en 10", got.Stock)
+	}
+}
+
+func TestCrearCliente_RequiereNombre(t *testing.T) {
+	e := nuevoEntorno(domain.RegimenGeneral)
+	_, err := e.svc.CrearCliente(context.Background(), ClienteNuevo{NegocioID: e.negocioID, Nombre: "  "})
+	if !errors.Is(err, domain.ErrNombreRequerido) {
+		t.Errorf("esperaba ErrNombreRequerido, obtuve %v", err)
+	}
+}
+
+// TestCotizacionVencida_QuedaExpiradaYPersistida comprueba que la transición
+// por tiempo Draft/Sent --> Expired (data-model.md) no solo se refleja en
+// memoria (eso ya lo prueba domain/cotizacion_test.go) sino que
+// transicionCotizacion la persiste de verdad: se relee con PorID, no se
+// reusa el puntero mutado.
+func TestCotizacionVencida_QuedaExpiradaYPersistida(t *testing.T) {
+	crearYExpirar := func(t *testing.T, estadoInicial domain.EstadoCotizacion, transicion func(ctx context.Context, e *entorno, id uuid.UUID) error) {
+		t.Helper()
+		e := nuevoEntorno(domain.RegimenGeneral)
+		p := producto(e.negocioID, "Cemento", 8500, 10)
+		e.productos.Crear(context.Background(), &p)
+
+		cot, err := e.svc.CrearCotizacion(context.Background(), CotizacionNueva{
+			NegocioID: e.negocioID, ClienteID: e.clienteID, CreadaPor: e.usuarioID,
+			Items: []ItemNuevo{{ProductoID: p.ID, Cantidad: 1}},
+		})
+		if err != nil {
+			t.Fatalf("crear cotización: %v", err)
+		}
+		if estadoInicial == domain.CotizacionSent {
+			if _, err := e.svc.EnviarCotizacion(context.Background(), e.negocioID, cot.ID); err != nil {
+				t.Fatalf("enviar: %v", err)
+			}
+		}
+		// Forzar vencimiento mutando directamente el repo fake.
+		vencida, _ := e.svc.cotizaciones.PorID(context.Background(), e.negocioID, cot.ID)
+		vencida.FechaExpiracion = vencida.FechaExpiracion.AddDate(-1, 0, 0) // un año en el pasado
+		if err := e.svc.cotizaciones.Guardar(context.Background(), vencida); err != nil {
+			t.Fatalf("forzar vencimiento: %v", err)
+		}
+
+		err = transicion(context.Background(), e, cot.ID)
+		if !errors.Is(err, domain.ErrCotizacionVencida) {
+			t.Fatalf("esperaba ErrCotizacionVencida, obtuve %v", err)
+		}
+
+		relectura, err := e.svc.cotizaciones.PorID(context.Background(), e.negocioID, cot.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if relectura.Estado != domain.CotizacionExpired {
+			t.Errorf("estado persistido = %s, esperaba %s tras releer con PorID", relectura.Estado, domain.CotizacionExpired)
+		}
+	}
+
+	t.Run("Enviar sobre draft vencida persiste Expired", func(t *testing.T) {
+		crearYExpirar(t, domain.CotizacionDraft, func(ctx context.Context, e *entorno, id uuid.UUID) error {
+			_, err := e.svc.EnviarCotizacion(ctx, e.negocioID, id)
+			return err
+		})
+	})
+
+	t.Run("Aceptar sobre sent vencida persiste Expired", func(t *testing.T) {
+		crearYExpirar(t, domain.CotizacionSent, func(ctx context.Context, e *entorno, id uuid.UUID) error {
+			_, err := e.svc.AceptarCotizacion(ctx, e.negocioID, id)
+			return err
+		})
 	})
 }
 

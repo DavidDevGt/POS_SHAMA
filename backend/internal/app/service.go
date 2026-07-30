@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 type Service struct {
 	productos    storage.ProductoRepo
+	clientes     storage.ClienteRepo
 	cotizaciones storage.CotizacionRepo
 	ventas       storage.VentaRepo
 	negocios     storage.NegocioRepo
@@ -22,17 +24,108 @@ type Service struct {
 
 func NewService(
 	productos storage.ProductoRepo,
+	clientes storage.ClienteRepo,
 	cotizaciones storage.CotizacionRepo,
 	ventas storage.VentaRepo,
 	negocios storage.NegocioRepo,
 ) *Service {
 	return &Service{
 		productos:    productos,
+		clientes:     clientes,
 		cotizaciones: cotizaciones,
 		ventas:       ventas,
 		negocios:     negocios,
 		ahora:        func() time.Time { return time.Now().UTC() },
 	}
+}
+
+// ProductoNuevo es lo mínimo que la UI manda para dar de alta un producto.
+type ProductoNuevo struct {
+	NegocioID   uuid.UUID
+	Nombre      string
+	Descripcion string
+	Categoria   string
+	PrecioVenta domain.Centavos
+	Costo       domain.Centavos
+	Stock       int64
+}
+
+// CrearProducto valida contra el dominio (Producto.Validar) antes de
+// persistir — red de seguridad además de los tags de Gin en httpapi, para
+// cualquier llamador que no pase por HTTP.
+func (s *Service) CrearProducto(ctx context.Context, in ProductoNuevo) (*domain.Producto, error) {
+	p := &domain.Producto{
+		ID:          uuid.New(),
+		NegocioID:   in.NegocioID,
+		Nombre:      in.Nombre,
+		Descripcion: in.Descripcion,
+		Categoria:   in.Categoria,
+		PrecioVenta: in.PrecioVenta,
+		Costo:       in.Costo,
+		Stock:       in.Stock,
+		Activo:      true,
+		CreadoEn:    s.ahora(),
+	}
+	if err := p.Validar(); err != nil {
+		return nil, err
+	}
+	if err := s.productos.Crear(ctx, p); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// ProductoActualizacion son los campos editables de un producto existente.
+type ProductoActualizacion struct {
+	Nombre      string
+	Descripcion string
+	Categoria   string
+	PrecioVenta domain.Centavos
+	Costo       domain.Centavos
+	Stock       int64
+}
+
+func (s *Service) ActualizarProducto(ctx context.Context, negocioID, id uuid.UUID, in ProductoActualizacion) (*domain.Producto, error) {
+	p, err := s.productos.PorID(ctx, negocioID, id)
+	if err != nil {
+		return nil, err
+	}
+	p.Nombre, p.Descripcion, p.Categoria = in.Nombre, in.Descripcion, in.Categoria
+	p.PrecioVenta, p.Costo, p.Stock = in.PrecioVenta, in.Costo, in.Stock
+	if err := p.Validar(); err != nil {
+		return nil, err
+	}
+	if err := s.productos.Actualizar(ctx, p); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// ClienteNuevo es lo mínimo que la UI manda para dar de alta un cliente.
+type ClienteNuevo struct {
+	NegocioID uuid.UUID
+	Nombre    string
+	Telefono  string
+	NIT       string
+}
+
+func (s *Service) CrearCliente(ctx context.Context, in ClienteNuevo) (*domain.Cliente, error) {
+	c := &domain.Cliente{
+		ID:        uuid.New(),
+		NegocioID: in.NegocioID,
+		Nombre:    in.Nombre,
+		Telefono:  in.Telefono,
+		NIT:       in.NIT,
+		CreadoEn:  s.ahora(),
+	}
+	if err := c.Validar(); err != nil {
+		return nil, err
+	}
+	// Crear normaliza NIT vacío -> "CF" sobre el puntero; sin cambios aquí.
+	if err := s.clientes.Crear(ctx, c); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // ItemNuevo es lo mínimo que la UI manda para un ítem: el precio y la
@@ -121,16 +214,27 @@ func (s *Service) CrearCotizacion(ctx context.Context, in CotizacionNueva) (*dom
 
 // transicionCotizacion aplica una transición de la máquina de estados
 // (ADR-0004) y la persiste: cargar → transición de dominio → guardar.
+//
+// Caso especial: si la transición falla con ErrCotizacionVencida, Enviar/
+// Aceptar ya movieron el estado a Expired en memoria (data-model.md: la
+// transición Draft/Sent --> Expired es por tiempo, no una operación que el
+// usuario pida). Esa mutación se persiste igual, aunque la operación
+// solicitada no se haya completado — de lo contrario la cotización quedaría
+// indefinidamente en draft/sent pese a estar vencida.
 func (s *Service) transicionCotizacion(ctx context.Context, negocioID, cotizacionID uuid.UUID, fn func(*domain.Cotizacion) error) (*domain.Cotizacion, error) {
 	c, err := s.cotizaciones.PorID(ctx, negocioID, cotizacionID)
 	if err != nil {
 		return nil, err
 	}
-	if err := fn(c); err != nil {
-		return nil, err
+	fnErr := fn(c)
+	if fnErr != nil && !errors.Is(fnErr, domain.ErrCotizacionVencida) {
+		return nil, fnErr
 	}
 	if err := s.cotizaciones.Guardar(ctx, c); err != nil {
 		return nil, err
+	}
+	if fnErr != nil {
+		return nil, fnErr
 	}
 	return c, nil
 }

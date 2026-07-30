@@ -22,6 +22,10 @@ type ClienteRepo interface {
 	// Crear persiste un cliente; si NIT viene vacío se asume "CF"
 	// (consumidor final) — el repo lo normaliza sobre el puntero recibido.
 	Crear(ctx context.Context, c *domain.Cliente) error
+	// PorID alimenta, entre otros, al worker de certificación (ADR-0011):
+	// necesita el NIT real del cliente para el DTE cuando la venta lo tiene
+	// asociado, en vez de asumir siempre consumidor final ("CF").
+	PorID(ctx context.Context, negocioID, id uuid.UUID) (*domain.Cliente, error)
 	Listar(ctx context.Context, negocioID uuid.UUID) ([]domain.Cliente, error)
 }
 

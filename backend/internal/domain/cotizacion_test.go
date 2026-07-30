@@ -64,16 +64,23 @@ func TestCotizacionMaquinaDeEstados(t *testing.T) {
 		}
 	})
 
-	t.Run("vencida no se puede enviar ni aceptar", func(t *testing.T) {
+	t.Run("vencida no se puede enviar ni aceptar, y queda expired (transición por tiempo)", func(t *testing.T) {
 		c := cotizacionDePrueba(CotizacionDraft)
 		c.FechaExpiracion = ahora.Add(-time.Hour)
 		if err := c.Enviar(ahora); !errors.Is(err, ErrCotizacionVencida) {
 			t.Errorf("Enviar vencida: esperaba ErrCotizacionVencida, obtuve %v", err)
 		}
+		if c.Estado != CotizacionExpired {
+			t.Errorf("tras Enviar vencida, Estado = %s, esperaba %s (data-model.md: Draft --> Expired)", c.Estado, CotizacionExpired)
+		}
+
 		c2 := cotizacionDePrueba(CotizacionSent)
 		c2.FechaExpiracion = ahora.Add(-time.Hour)
 		if err := c2.Aceptar(ahora); !errors.Is(err, ErrCotizacionVencida) {
 			t.Errorf("Aceptar vencida: esperaba ErrCotizacionVencida, obtuve %v", err)
+		}
+		if c2.Estado != CotizacionExpired {
+			t.Errorf("tras Aceptar vencida, Estado = %s, esperaba %s (data-model.md: Sent --> Expired)", c2.Estado, CotizacionExpired)
 		}
 	})
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -34,7 +33,10 @@ func responderError(c *gin.Context, err error) {
 		errors.Is(err, domain.ErrItemNoPendiente):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, domain.ErrSinItems),
-		errors.Is(err, domain.ErrMontoInvalido):
+		errors.Is(err, domain.ErrMontoInvalido),
+		errors.Is(err, domain.ErrNombreRequerido),
+		errors.Is(err, domain.ErrMontoNegativo),
+		errors.Is(err, domain.ErrStockNegativo):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "error interno"})
@@ -67,8 +69,7 @@ func (h *handlers) crearProducto(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	p := &domain.Producto{
-		ID:          uuid.New(),
+	p, err := h.svc.CrearProducto(c.Request.Context(), app.ProductoNuevo{
 		NegocioID:   negocioID(c),
 		Nombre:      req.Nombre,
 		Descripcion: req.Descripcion,
@@ -76,10 +77,8 @@ func (h *handlers) crearProducto(c *gin.Context) {
 		PrecioVenta: req.PrecioVenta,
 		Costo:       req.Costo,
 		Stock:       req.Stock,
-		Activo:      true,
-		CreadoEn:    time.Now().UTC(),
-	}
-	if err := h.productos.Crear(c.Request.Context(), p); err != nil {
+	})
+	if err != nil {
 		responderError(c, err)
 		return
 	}
@@ -92,19 +91,20 @@ func (h *handlers) actualizarProducto(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "id inválido"})
 		return
 	}
-	p, err := h.productos.PorID(c.Request.Context(), negocioID(c), id)
-	if err != nil {
-		responderError(c, err)
-		return
-	}
 	var req productoReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	p.Nombre, p.Descripcion, p.Categoria = req.Nombre, req.Descripcion, req.Categoria
-	p.PrecioVenta, p.Costo, p.Stock = req.PrecioVenta, req.Costo, req.Stock
-	if err := h.productos.Actualizar(c.Request.Context(), p); err != nil {
+	p, err := h.svc.ActualizarProducto(c.Request.Context(), negocioID(c), id, app.ProductoActualizacion{
+		Nombre:      req.Nombre,
+		Descripcion: req.Descripcion,
+		Categoria:   req.Categoria,
+		PrecioVenta: req.PrecioVenta,
+		Costo:       req.Costo,
+		Stock:       req.Stock,
+	})
+	if err != nil {
 		responderError(c, err)
 		return
 	}
@@ -135,15 +135,13 @@ func (h *handlers) crearCliente(c *gin.Context) {
 		return
 	}
 	// NIT vacío → "CF" (consumidor final) lo normaliza el repo al persistir.
-	cli := &domain.Cliente{
-		ID:        uuid.New(),
+	cli, err := h.svc.CrearCliente(c.Request.Context(), app.ClienteNuevo{
 		NegocioID: negocioID(c),
 		Nombre:    req.Nombre,
 		Telefono:  req.Telefono,
 		NIT:       req.NIT,
-		CreadoEn:  time.Now().UTC(),
-	}
-	if err := h.clientes.Crear(c.Request.Context(), cli); err != nil {
+	})
+	if err != nil {
 		responderError(c, err)
 		return
 	}

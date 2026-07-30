@@ -62,23 +62,31 @@ func (c *Cotizacion) Vencida(ahora time.Time) bool {
 }
 
 // Enviar marca la cotización como compartida con el cliente (WhatsApp/link).
+// Si ya venció, implementa la transición por tiempo del diagrama de estados
+// (data-model.md: "Draft --> Expired: vence sin enviar") en vez de dejarla
+// indefinidamente en draft — el llamador (app.transicionCotizacion) persiste
+// ese cambio aunque la operación pedida no se haya completado.
 func (c *Cotizacion) Enviar(ahora time.Time) error {
 	if c.Estado != CotizacionDraft {
 		return ErrTransicionInvalida
 	}
 	if c.Vencida(ahora) {
+		_ = c.Expirar() // el guard de arriba ya garantiza draft: no puede fallar
 		return ErrCotizacionVencida
 	}
 	c.Estado = CotizacionSent
 	return nil
 }
 
-// Aceptar registra que el cliente confirmó la cotización.
+// Aceptar registra que el cliente confirmó la cotización. Igual que Enviar,
+// si venció implementa la transición por tiempo "Sent --> Expired" en vez
+// de dejar la cotización estancada en sent para siempre.
 func (c *Cotizacion) Aceptar(ahora time.Time) error {
 	if c.Estado != CotizacionSent {
 		return ErrTransicionInvalida
 	}
 	if c.Vencida(ahora) {
+		_ = c.Expirar() // el guard de arriba ya garantiza sent: no puede fallar
 		return ErrCotizacionVencida
 	}
 	c.Estado = CotizacionAccepted

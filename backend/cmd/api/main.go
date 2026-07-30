@@ -74,10 +74,10 @@ func run() error {
 		return fmt.Errorf("FEL_PROVIDER desconocido: %q", cfg.FELProvider)
 	}
 
-	svc := app.NewService(productos, cotizaciones, ventas, negocios)
+	svc := app.NewService(productos, clientes, cotizaciones, ventas, negocios)
 
 	// Worker de certificación asíncrona (ADR-0011).
-	certWorker := worker.NewCertificacion(ventas, negocios, certificador, cfg.CertWorkerInterval, log)
+	certWorker := worker.NewCertificacion(ventas, clientes, negocios, certificador, cfg.CertWorkerInterval, log)
 	go certWorker.Run(ctx)
 
 	srv := &http.Server{

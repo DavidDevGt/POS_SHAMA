@@ -18,6 +18,7 @@ import (
 
 type Certificacion struct {
 	ventas       storage.VentaRepo
+	clientes     storage.ClienteRepo
 	negocios     storage.NegocioRepo
 	certificador fel.Certificador
 	intervalo    time.Duration
@@ -26,6 +27,7 @@ type Certificacion struct {
 
 func NewCertificacion(
 	ventas storage.VentaRepo,
+	clientes storage.ClienteRepo,
 	negocios storage.NegocioRepo,
 	certificador fel.Certificador,
 	intervalo time.Duration,
@@ -33,6 +35,7 @@ func NewCertificacion(
 ) *Certificacion {
 	return &Certificacion{
 		ventas:       ventas,
+		clientes:     clientes,
 		negocios:     negocios,
 		certificador: certificador,
 		intervalo:    intervalo,
@@ -86,11 +89,25 @@ func (w *Certificacion) certificarVenta(ctx context.Context, v *domain.Venta) er
 		return w.ventas.MarcarErrorCertificacion(ctx, v.ID, err.Error())
 	}
 
+	// NITReceptor: "CF" para consumidor final (sin cliente asociado); si la
+	// venta tiene cliente, se usa su NIT real para que el régimen general
+	// pueda darle IVA acreditable. ClienteRepo.Crear ya garantiza que NIT
+	// nunca queda vacío ("CF" o el NIT real), así que no hace falta un
+	// fallback adicional aquí.
+	nitReceptor := "CF"
+	if v.ClienteID != nil {
+		cli, err := w.clientes.PorID(ctx, v.NegocioID, *v.ClienteID)
+		if err != nil {
+			return err
+		}
+		nitReceptor = cli.NIT
+	}
+
 	sol := fel.SolicitudCertificacion{
 		VentaID:      v.ID,
 		Tipo:         tipo,
 		NITEmisor:    cf.NIT,
-		NITReceptor:  "CF", // TODO(clientes): usar el NIT del cliente cuando exista en la venta
+		NITReceptor:  nitReceptor,
 		Total:        v.Total(),
 		FechaEmision: v.CreadaEn,
 	}
